@@ -11,7 +11,7 @@ baseline <- readRDS("dev/savage_dickey_baseline.rds")
 
 check <- function(name, ok) cat(if (isTRUE(ok)) "PASS" else "FAIL", "-", name, "\n")
 quietly <- function(x) { invisible(capture.output(r <- suppressWarnings(x))); r }
-bf01 <- function(expr) { set.seed(1); quietly(eval(bquote(savage.dickey(fit, .(expr), plot = FALSE)))) }   # seed: prior_draws() shuffles
+bf01 <- function(expr) quietly(eval(bquote(savage.dickey(fit, .(expr), plot = FALSE))))
 relDiff <- function(a, b) abs(a - b) / pmax(abs(a), abs(b))
 
 # 1. single parameters reproduce the old version exactly (same draws, same estimator)
@@ -81,3 +81,12 @@ flat <- tryCatch({ quietly(savage.dickey(toy, `b_a1:b1`, plot = FALSE)); FALSE }
 check("flat-prior parameter gives an error", flat)
 proper <- tryCatch(quietly(savage.dickey(toy, b_a1, plot = FALSE)), error = function(e) NA)
 check("proper-prior parameter in the same fit still works", is.numeric(proper) && !is.na(proper))
+
+# 10. only regression coefficients (b_) are supported
+notBeta <- tryCatch({ quietly(savage.dickey(fit, sd_Subject__Active_Intercept, plot = FALSE)); FALSE },
+                    error = function(e) grepl("sd_Subject__Active_Intercept", conditionMessage(e)))
+check("non-b parameters give an error naming them", notBeta)
+
+# 11. results are identical across repeated calls (no shuffling)
+again <- c(bf01(combos$Active_3), bf01(combos$Active_3))
+check("combination BFs are identical across calls", isTRUE(again[1] == again[2]))
