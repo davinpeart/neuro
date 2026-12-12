@@ -175,81 +175,79 @@ extract_expression_terms <- function(string) {
   return(terms)
 }
 
-# function to add look behind and look ahead for interaction markers to each term
-addLookBehindAndAhead <- function(z) {
-  paste0("(?<!:)", z, "(?!:)")
-}
-
 # calculate bayes factor using savage-dickey method
-#' Bayesian hypothesis testing using Savage-Dickey density ratio as Bayes Factor.
-#' Prior samples and saving of parameters when fitting required. See example code
+#' Bayesian hypothesis testing using the Savage-Dickey density ratio as Bayes factor.
 #'
-#' @param brmsfit An object of class brmsfit.
-#' @param ... An expression indicating the posterior to be tested against the null.
+#' Tests a point null hypothesis on one regression coefficient (\code{b_} parameters) of a
+#' brmsfit, or on any expression combining several of them, such as a simple effect
+#' (\code{b_a1 + `b_a1:b1`}). The prior and posterior densities at the point null are estimated
+#' with logspline density estimation from the prior and posterior draws.
+#'
+#' The model must be fitted with \code{sample_prior = "yes"}, and every coefficient in the
+#' hypothesis needs a proper prior, so that brms stores its prior draws (\code{prior_b_...}).
+#' Coefficients left on brms's default flat prior have no prior draws and give an error.
+#' A warning is given when fewer than 0.1\% of the draws lie on one side of the point
+#' null, because the density there is extrapolated; report such Bayes factors as a bound
+#' (e.g., > 100).
+#'
+#' @param brmsfit An object of class brmsfit, fitted with \code{sample_prior = "yes"}.
+#' @param hypothesis An unquoted expression of one or more regression coefficients,
+#' e.g. \code{b_x} or \code{b_a1 + `b_a1:b1`}. Names containing ":" must be in backticks. Numbers
+#' are allowed; names of other objects are not.
 #' @param point.null The value of the point null hypothesis.
-#' @param plot Logical indicating whether to return a plot of the hypothesis. If F, returns a Bayes Factor in favour of the null.
-#' @param gamma Resolution of sampling from the prior and posterior distributions for plotting.
-#' @param colour_scheme String indicating a single value to be supplied to nature_pallete(). Optionally
-#' a string containing two values separated by "-". See ?nature_pallete for acceptable inputs.
+#' @param plot Logical indicating whether to return a plot of the prior and posterior
+#' densities. If FALSE, returns the Bayes factor in favour of the null (BF01).
+#' @param gamma Resolution of the grid on which the densities are plotted.
+#' @param colour_scheme String indicating a single value to be supplied to nature_palette(). Optionally
+#' a string containing two values separated by "-". See ?nature_palette for acceptable inputs.
+#' @param lab Optional label for the x axis of the plot.
 #'
-#' @returns See argument plot.
+#' @returns A ggplot of the prior and posterior densities annotated with BF10 if
+#' \code{plot = TRUE}, otherwise BF01. BF10 and BF01 are also printed to the console.
 #' @export
 #'
 #' @examples
-#' data <- data.frame(a = rep(c("a", "b"), each = 30), b = c(rnorm(n = 30), rnorm(n = 30, mean = 3)))
-#' fit <- brms::brm(b ~ 1 + a, data = data, sample_prior = "yes", save_pars = save_pars(all = TRUE))
-#' savage.dickey(brmsfit = fit, b_a)
-savage.dickey <- function(brmsfit, ..., point.null = 0, plot = T, gamma = 10000,
+#' \dontrun{
+#' data <- data.frame(a = rep(c("a", "b"), each = 30), y = c(rnorm(n = 30), rnorm(n = 30, mean = 3)))
+#' fit <- brms::brm(y ~ 1 + a, data = data, prior = brms::prior(normal(0, 2), class = "b"),
+#'                  sample_prior = "yes")
+#' savage.dickey(fit, b_ab)
+#' }
+savage.dickey <- function(brmsfit, hypothesis, point.null = 0, plot = T, gamma = 10000,
                           colour_scheme = "blue", lab) {
 
+  # check that all parameters are betas and parsed from the fit and have priors
+  expr <- substitute(hypothesis)
+  vars <- all.vars(expr)
+  pars <- vars[vars %in% names(brmsfit$fit)]
+  not.betas <- pars[!grepl("^b_", pars)]
+  prior.cols <- paste0("prior_", pars)
+  missing.priors <- prior.cols[!(prior.cols %in% names(brmsfit$fit))]
+  if(length(pars) == 0) stop("No model parameters found in hypothesis")
+  if(length(pars) < length(vars)) stop("Hypothesis contains terms that are not model parameters")
+  if(length(not.betas) > 0) stop("Only regression coefficients are supported")
+  if(length(missing.priors) > 0) stop("Some model parameters in hypothesis do not have sampled priors")
+
+  # get prior and posterior draws
+  draws <- as.data.frame(brmsfit, variable = pars)
+  prior.draws <- setNames(as.data.frame(brmsfit, variable = prior.cols), pars)
+
   # posterior
-  code = paste0(deparse(substitute(...)), collapse = "")
-  terms <- unique(extract_expression_terms(string = code))
-  pattern <- vector("character", length(terms))
-  for(i in 1:length(terms)) {
-    pattern[i] <- addLookBehindAndAhead(terms[i])
-  }
-  if(length(terms) == 1) {
-    posterior.code <- gsub(pattern = pattern, x = code, perl = TRUE,
-                           replacement = paste0("as.data.frame(brmsfit$fit)$", paste0("`", terms, "`")))
-  } else {
-    posterior.code <- gsub(pattern = pattern[1], x = code, perl = TRUE,
-                           replacement = paste0("as.data.frame(brmsfit$fit)$", paste0("`", terms[1], "`")))
-    for(i in 2:length(terms)) {
-      posterior.code <- gsub(pattern = pattern[i], x = posterior.code, perl = TRUE,
-                             replacement = paste0("as.data.frame(brmsfit$fit)$", paste0("`", terms[i], "`")))
-    }
-  }
-  posterior.samples <- eval(parse(text = posterior.code))
+  posterior.samples <- eval(expr, envir = draws, enclos = parent.frame())
   posterior.spline <- polspline::logspline(posterior.samples)
   posterior.density <- polspline::dlogspline(point.null, posterior.spline)
 
   # prior
-  prior.terms <- terms
-  for(i in 1:length(prior.terms)) {
-    if(paste0("prior_", prior.terms[i]) %in% names(brmsfit$fit)) {
-      prior.terms[i] <- paste0("prior_", prior.terms[i])
-    } else {
-      prior.terms[i] <- paste0("prior_", strsplit(prior.terms[i], "_")[[1]][1])
-    }
-  }
-  if(length(prior.terms) == 1) {
-    prior.code <- gsub(pattern = pattern[1], x = code, perl = TRUE,
-                       replacement = paste0("as.data.frame(brmsfit$fit)$", paste0("`", prior.terms[1], "`")))
-  } else {
-    prior.code <- gsub(pattern = pattern[1], x = code, perl = TRUE,
-                       replacement = paste0("as.data.frame(brmsfit$fit)$", paste0("`", prior.terms[1], "`")))
-    for(i in 2:length(prior.terms)) {
-      prior.code <- gsub(pattern = pattern[i], x = prior.code, perl = TRUE,
-                         replacement = paste0("as.data.frame(brmsfit$fit)$", paste0("`", prior.terms[i], "`")))
-    }
-  }
-  prior.samples <- eval(parse(text = prior.code))
+  prior.samples <- eval(expr, envir = prior.draws, enclos = parent.frame())
   prior.spline <- polspline::logspline(prior.samples)
-  prior.fn <- function(q, spline = prior.spline) {
-    polspline::dlogspline(q = q, fit = spline)
-  }
-  prior.density <- prior.fn(q = point.null)
+  prior.density <- polspline::dlogspline(point.null, prior.spline)
+
+  # check for and warn against unstable tail behaviour (no less than .1% of draws on either side of null)
+  tail <- min(
+    mean(posterior.samples < point.null), mean(posterior.samples > point.null),
+    mean(prior.samples < point.null), mean(prior.samples > point.null)
+  )
+  if(tail < .001) warning("Tail density estimates are approximate. Report high BF as > 100")
 
   # plot densities
   if(plot) {
@@ -264,7 +262,7 @@ savage.dickey <- function(brmsfit, ..., point.null = 0, plot = T, gamma = 10000,
     graph <-
       ggplot2::ggplot(data = rbind(data.frame(Distribution = rep("Prior", times = length(interval)),
                                               Theta = interval,
-                                              Density = prior.fn(q = interval)),
+                                              Density = polspline::dlogspline(interval, prior.spline)),
                                    data.frame(Distribution = rep("Posterior", times = length(interval)),
                                               Theta = interval,
                                               Density = polspline::dlogspline(interval, posterior.spline))),
@@ -294,20 +292,21 @@ savage.dickey <- function(brmsfit, ..., point.null = 0, plot = T, gamma = 10000,
       ggplot2::geom_text(data = data.frame(Theta = quantile(interval, .8),
                                            Density = quantile(polspline::dlogspline(interval, posterior.spline), .95)),
                          inherit.aes = FALSE, mapping = ggplot2::aes(x = Theta, y = Density), size = 3.5,
-                         label = paste("BF[10] : ", round(prior.density / posterior.density, digits = 2), sep = ""),
+                         label = paste0("BF[10] == ", signif(prior.density / posterior.density, digits = 3)),
                          parse = TRUE, colour = "black") +
       ggplot2::scale_x_continuous(expand = c(.04, .04)) +
       ggplot2::scale_y_continuous(expand = c(.02, .02))
+
+    if(!missing(lab)) {
+      graph <-
+        graph + ggplot2::labs(x = lab)
+    }
   }
 
-  if(!missing(lab)) {
-    graph <-
-      graph + ggplot2::labs(x = lab)
-  }
-
-  # return BF01
-  cat(paste0("Approximate BF (Savage-Dickey) in favour of null hypothesis Theta = ",
-             point.null, " : ", signif(posterior.density/prior.density, digits = 3), "\n"))
+  # print BF10 and BF01
+  cat(paste0("Savage-Dickey Bayes factors for ", paste(deparse(expr), collapse = ""), " = ", point.null,
+             ": BF10 = ", signif(prior.density / posterior.density, digits = 3),
+             ", BF01 = ", signif(posterior.density / prior.density, digits = 3), "\n"))
 
   # return plot
   if(plot) {

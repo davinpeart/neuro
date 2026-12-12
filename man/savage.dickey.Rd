@@ -2,12 +2,11 @@
 % Please edit documentation in R/bayesian_functions.R
 \name{savage.dickey}
 \alias{savage.dickey}
-\title{Bayesian hypothesis testing using Savage-Dickey density ratio as Bayes Factor.
-Prior samples and saving of parameters when fitting required. See example code}
+\title{Bayesian hypothesis testing using the Savage-Dickey density ratio as Bayes factor.}
 \usage{
 savage.dickey(
   brmsfit,
-  ...,
+  hypothesis,
   point.null = 0,
   plot = T,
   gamma = 10000,
@@ -16,28 +15,47 @@ savage.dickey(
 )
 }
 \arguments{
-\item{brmsfit}{An object of class brmsfit.}
+\item{brmsfit}{An object of class brmsfit, fitted with \code{sample_prior = "yes"}.}
 
-\item{...}{An expression indicating the posterior to be tested against the null.}
+\item{hypothesis}{An unquoted expression of one or more regression coefficients,
+e.g. \code{b_x} or \code{b_a1 + `b_a1:b1`}. Names containing ":" must be in backticks. Numbers
+are allowed; names of other objects are not.}
 
 \item{point.null}{The value of the point null hypothesis.}
 
-\item{plot}{Logical indicating whether to return a plot of the hypothesis. If F, returns a Bayes Factor in favour of the null.}
+\item{plot}{Logical indicating whether to return a plot of the prior and posterior
+densities. If FALSE, returns the Bayes factor in favour of the null (BF01).}
 
-\item{gamma}{Resolution of sampling from the prior and posterior distributions for plotting.}
+\item{gamma}{Resolution of the grid on which the densities are plotted.}
 
-\item{colour_scheme}{String indicating a single value to be supplied to nature_pallete(). Optionally
-a string containing two values separated by "-". See ?nature_pallete for acceptable inputs.}
+\item{colour_scheme}{String indicating a single value to be supplied to nature_palette(). Optionally
+a string containing two values separated by "-". See ?nature_palette for acceptable inputs.}
+
+\item{lab}{Optional label for the x axis of the plot.}
 }
 \value{
-See argument plot.
+A ggplot of the prior and posterior densities annotated with BF10 if
+\code{plot = TRUE}, otherwise BF01. BF10 and BF01 are also printed to the console.
 }
 \description{
-Bayesian hypothesis testing using Savage-Dickey density ratio as Bayes Factor.
-Prior samples and saving of parameters when fitting required. See example code
+Tests a point null hypothesis on one regression coefficient (\code{b_} parameters) of a
+brmsfit, or on any expression combining several of them, such as a simple effect
+(\code{b_a1 + `b_a1:b1`}). The prior and posterior densities at the point null are estimated
+with logspline density estimation from the prior and posterior draws.
+}
+\details{
+The model must be fitted with \code{sample_prior = "yes"}, and every coefficient in the
+hypothesis needs a proper prior, so that brms stores its prior draws (\code{prior_b_...}).
+Coefficients left on brms's default flat prior have no prior draws and give an error.
+A warning is given when fewer than 0.1\% of the draws lie on one side of the point
+null, because the density there is extrapolated; report such Bayes factors as a bound
+(e.g., > 100).
 }
 \examples{
-data <- data.frame(a = rep(c("a", "b"), each = 30), b = c(rnorm(n = 30), rnorm(n = 30, mean = 3)))
-fit <- brms::brm(b ~ 1 + a, data = data, sample_prior = "yes", save_pars = save_pars(all = TRUE))
-savage.dickey(brmsfit = fit, b_a)
+\dontrun{
+data <- data.frame(a = rep(c("a", "b"), each = 30), y = c(rnorm(n = 30), rnorm(n = 30, mean = 3)))
+fit <- brms::brm(y ~ 1 + a, data = data, prior = brms::prior(normal(0, 2), class = "b"),
+                 sample_prior = "yes")
+savage.dickey(fit, b_ab)
+}
 }
