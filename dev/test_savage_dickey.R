@@ -46,10 +46,12 @@ shadowed <- tryCatch(bf01(quote(b_Active_Group1 + b_Active_Session1)), error = f
 rm("b_Active_Group1", envir = globalenv())
 check("global objects don't leak into the expression", isTRUE(relDiff(shadowed, clean) < 1e-6))
 
-# 4. constants from the calling environment still work
+# 4. numeric literals work; names that aren't model parameters are rejected
+scaled <- tryCatch(bf01(quote(2 * b_Active_Group1)), error = function(e) NA)
+check("numeric literals in the expression work", isTRUE(relDiff(scaled, baseline$single$BF01[2]) < .05))
 k <- 2
-scaled <- tryCatch(bf01(quote(k * b_Active_Group1)), error = function(e) NA)
-check("constants from the caller are used", isTRUE(relDiff(scaled, baseline$single$BF01[2]) < .05))
+rejected <- tryCatch({ bf01(quote(k * b_Active_Group1)); FALSE }, error = function(e) grepl("k", conditionMessage(e)))
+check("non-parameter names give an error naming them", rejected)
 
 # 5. lab with plot = FALSE returns the BF instead of erroring
 labelled <- tryCatch(quietly(savage.dickey(fit, b_Active_Group1, plot = FALSE, lab = "E2")), error = function(e) NA)
