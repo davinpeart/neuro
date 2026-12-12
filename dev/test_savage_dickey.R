@@ -72,3 +72,12 @@ check("unknown parameter gives an error", noPars)
 # 8. the plot still works, including the label
 p <- tryCatch(quietly(savage.dickey(fit, `b_Active_Session1:Group1`, lab = "Cocaine x E2")), error = function(e) NULL)
 check("plot is returned", inherits(p, "ggplot"))
+
+# 9. a parameter with a flat (improper) prior is an error, not a silent substitute
+# In the toy fit, b_a1:b1 has brms's default flat prior, so it has no prior_ column of its own.
+# brms::prior_draws() would silently return b_a1's prior for it (b_a1 is a prefix of b_a1:b1).
+toy <- readRDS("dev/toy_flat_interaction.rds")
+flat <- tryCatch({ quietly(savage.dickey(toy, `b_a1:b1`, plot = FALSE)); FALSE }, error = function(e) TRUE)
+check("flat-prior parameter gives an error", flat)
+proper <- tryCatch(quietly(savage.dickey(toy, b_a1, plot = FALSE)), error = function(e) NA)
+check("proper-prior parameter in the same fit still works", is.numeric(proper) && !is.na(proper))
