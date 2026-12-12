@@ -11,7 +11,7 @@ baseline <- readRDS("dev/savage_dickey_baseline.rds")
 
 check <- function(name, ok) cat(if (isTRUE(ok)) "PASS" else "FAIL", "-", name, "\n")
 quietly <- function(x) { invisible(capture.output(r <- suppressWarnings(x))); r }
-bf01 <- function(expr) quietly(eval(bquote(savage.dickey(fit, .(expr), plot = FALSE))))
+bf01 <- function(expr) { set.seed(1); quietly(eval(bquote(savage.dickey(fit, .(expr), plot = FALSE)))) }   # seed: prior_draws() shuffles
 relDiff <- function(a, b) abs(a - b) / pmax(abs(a), abs(b))
 
 # 1. single parameters reproduce the old version exactly (same draws, same estimator)
