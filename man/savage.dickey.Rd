@@ -5,7 +5,7 @@
 \title{Bayesian hypothesis testing using the Savage-Dickey density ratio as Bayes factor.}
 \usage{
 savage.dickey(
-  brmsfit,
+  object,
   hypothesis,
   point.null = 0,
   plot = T,
@@ -15,10 +15,12 @@ savage.dickey(
 )
 }
 \arguments{
-\item{brmsfit}{An object of class brmsfit, fitted with \code{sample_prior = "yes"}.}
+\item{object}{An object of class brmsfit, fitted with \code{sample_prior = "yes"}, or a
+data frame of draws whose prior columns are named \code{prior_<name>}.}
 
-\item{hypothesis}{An unquoted expression of one or more regression coefficients,
-e.g. \code{b_x} or \code{b_a1 + `b_a1:b1`}. Names containing ":" must be in backticks. Numbers
+\item{hypothesis}{An unquoted expression of one or more draws, e.g. \code{b_x} or
+\code{b_a1 + `b_a1:b1`}. For a brmsfit these must be regression coefficients; for a data
+frame they are any of its columns. Names containing ":" must be in backticks. Numbers
 are allowed; names of other objects are not.}
 
 \item{point.null}{The value of the point null hypothesis.}
@@ -44,6 +46,14 @@ brmsfit, or on any expression combining several of them, such as a simple effect
 with logspline density estimation from the prior and posterior draws.
 }
 \details{
+A data frame of draws may be given instead of a fit, which allows a test on a quantity
+derived from the draws rather than on a coefficient, such as a group contrast at one level
+of a predictor after marginalising over random effects. Its prior columns must be named
+\code{prior_<name>} so that each posterior column has a matching prior column. Note that the
+prior on a derived quantity is not chosen but induced by the priors on the parameters it is
+built from, and may be far wider or narrower than intended; report its standard deviation
+alongside the Bayes factor, or check the Bayes factor against wider and narrower priors.
+
 The model must be fitted with \code{sample_prior = "yes"}, and every coefficient in the
 hypothesis needs a proper prior, so that brms stores its prior draws (\code{prior_b_...}).
 Coefficients left on brms's default flat prior have no prior draws and give an error.
@@ -58,4 +68,9 @@ fit <- brms::brm(y ~ 1 + a, data = data, prior = brms::prior(normal(0, 2), class
                  sample_prior = "yes")
 savage.dickey(fit, b_ab)
 }
+
+# a data frame of draws, for a quantity derived from them
+draws <- data.frame(a = rnorm(4000, 0.4, 0.3), b = rnorm(4000, 0.1, 0.3),
+                    prior_a = rnorm(4000, 0, 1), prior_b = rnorm(4000, 0, 1))
+savage.dickey(draws, a - b, plot = FALSE)
 }

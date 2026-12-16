@@ -175,6 +175,16 @@ extract_expression_terms <- function(string) {
   return(terms)
 }
 
+# Drops non-finite draws, which logspline cannot fit. A derived quantity can overflow
+# where its parameters cannot, so this guards the data frame route in particular.
+finite.draws <- function(x, which) {
+  keep <- is.finite(x)
+  if(all(keep)) return(x)
+  if(!any(keep)) stop(paste("All", which, "draws are non-finite"))
+  warning(paste0("Dropped ", sum(!keep), " of ", length(keep), " non-finite ", which, " draws"))
+  x[keep]
+}
+
 # calculate bayes factor using savage-dickey method
 #' Bayesian hypothesis testing using the Savage-Dickey density ratio as Bayes factor.
 #'
@@ -183,6 +193,14 @@ extract_expression_terms <- function(string) {
 #' (\code{b_a1 + `b_a1:b1`}). The prior and posterior densities at the point null are estimated
 #' with logspline density estimation from the prior and posterior draws.
 #'
+#' A data frame of draws may be given instead of a fit, which allows a test on a quantity
+#' derived from the draws rather than on a coefficient, such as a group contrast at one level
+#' of a predictor after marginalising over random effects. Its prior columns must be named
+#' \code{prior_<name>} so that each posterior column has a matching prior column. Note that the
+#' prior on a derived quantity is not chosen but induced by the priors on the parameters it is
+#' built from, and may be far wider or narrower than intended; report its standard deviation
+#' alongside the Bayes factor, or check the Bayes factor against wider and narrower priors.
+#'
 #' The model must be fitted with \code{sample_prior = "yes"}, and every coefficient in the
 #' hypothesis needs a proper prior, so that brms stores its prior draws (\code{prior_b_...}).
 #' Coefficients left on brms's default flat prior have no prior draws and give an error.
@@ -190,9 +208,11 @@ extract_expression_terms <- function(string) {
 #' null, because the density there is extrapolated; report such Bayes factors as a bound
 #' (e.g., > 100).
 #'
-#' @param brmsfit An object of class brmsfit, fitted with \code{sample_prior = "yes"}.
-#' @param hypothesis An unquoted expression of one or more regression coefficients,
-#' e.g. \code{b_x} or \code{b_a1 + `b_a1:b1`}. Names containing ":" must be in backticks. Numbers
+#' @param object An object of class brmsfit, fitted with \code{sample_prior = "yes"}, or a
+#' data frame of draws whose prior columns are named \code{prior_<name>}.
+#' @param hypothesis An unquoted expression of one or more draws, e.g. \code{b_x} or
+#' \code{b_a1 + `b_a1:b1`}. For a brmsfit these must be regression coefficients; for a data
+#' frame they are any of its columns. Names containing ":" must be in backticks. Numbers
 #' are allowed; names of other objects are not.
 #' @param point.null The value of the point null hypothesis.
 #' @param plot Logical indicating whether to return a plot of the prior and posterior
@@ -213,32 +233,46 @@ extract_expression_terms <- function(string) {
 #'                  sample_prior = "yes")
 #' savage.dickey(fit, b_ab)
 #' }
-savage.dickey <- function(brmsfit, hypothesis, point.null = 0, plot = T, gamma = 10000,
+#'
+#' # a data frame of draws, for a quantity derived from them
+#' draws <- data.frame(a = rnorm(4000, 0.4, 0.3), b = rnorm(4000, 0.1, 0.3),
+#'                     prior_a = rnorm(4000, 0, 1), prior_b = rnorm(4000, 0, 1))
+#' savage.dickey(draws, a - b, plot = FALSE)
+savage.dickey <- function(object, hypothesis, point.null = 0, plot = T, gamma = 10000,
                           colour_scheme = "blue", lab) {
 
-  # check that all parameters are betas and parsed from the fit and have priors
+  # check that all parameters are parsed from the draws and have priors, and that
+  # they are betas when the draws come from a fit rather than a data frame
+  is.fit <- inherits(object, "brmsfit")
+  if(!is.fit && !is.data.frame(object)) stop("object must be a brmsfit or a data frame of draws")
   expr <- substitute(hypothesis)
   vars <- all.vars(expr)
-  pars <- vars[vars %in% names(brmsfit$fit)]
+  all.names <- if(is.fit) names(object$fit) else names(object)
+  pars <- vars[vars %in% all.names]
   not.betas <- pars[!grepl("^b_", pars)]
   prior.cols <- paste0("prior_", pars)
-  missing.priors <- prior.cols[!(prior.cols %in% names(brmsfit$fit))]
+  missing.priors <- prior.cols[!(prior.cols %in% all.names)]
   if(length(pars) == 0) stop("No model parameters found in hypothesis")
-  if(length(pars) < length(vars)) stop("Hypothesis contains terms that are not model parameters")
-  if(length(not.betas) > 0) stop("Only regression coefficients are supported")
+  if(length(pars) < length(vars))
+    stop(paste("Hypothesis contains terms that are not model parameters:",
+               paste(setdiff(vars, pars), collapse = ", ")))
+  if(is.fit && length(not.betas) > 0)
+    stop(paste("Only regression coefficients are supported:",
+               paste(not.betas, collapse = ", ")))
   if(length(missing.priors) > 0) stop("Some model parameters in hypothesis do not have sampled priors")
 
   # get prior and posterior draws
-  draws <- as.data.frame(brmsfit, variable = pars)
-  prior.draws <- setNames(as.data.frame(brmsfit, variable = prior.cols), pars)
+  draws <- if(is.fit) as.data.frame(object, variable = pars) else object[pars]
+  prior.draws <- setNames(
+    if(is.fit) as.data.frame(object, variable = prior.cols) else object[prior.cols], pars)
 
   # posterior
-  posterior.samples <- eval(expr, envir = draws, enclos = parent.frame())
+  posterior.samples <- finite.draws(eval(expr, envir = draws, enclos = parent.frame()), "posterior")
   posterior.spline <- polspline::logspline(posterior.samples)
   posterior.density <- polspline::dlogspline(point.null, posterior.spline)
 
   # prior
-  prior.samples <- eval(expr, envir = prior.draws, enclos = parent.frame())
+  prior.samples <- finite.draws(eval(expr, envir = prior.draws, enclos = parent.frame()), "prior")
   prior.spline <- polspline::logspline(prior.samples)
   prior.density <- polspline::dlogspline(point.null, prior.spline)
 

@@ -90,3 +90,43 @@ check("non-b parameters give an error naming them", notBeta)
 # 11. results are identical across repeated calls (no shuffling)
 again <- c(bf01(combos$Active_3), bf01(combos$Active_3))
 check("combination BFs are identical across calls", isTRUE(again[1] == again[2]))
+
+# 12. a data frame of draws gives exactly the same answer as the fit it came from
+frame <- as.data.frame(fit)
+fromFit   <- bf01(quote(b_Active_Session1))
+fromFrame <- quietly(savage.dickey(frame, b_Active_Session1, plot = FALSE))
+check("a data frame of draws matches the fit it came from", isTRUE(fromFit == fromFrame))
+
+# 13. the b_ restriction applies to fits only, not to data frames
+derived <- data.frame(E_1 = rnorm(4000, 0.5, 0.3), V_1 = rnorm(4000, 0, 0.3),
+                      prior_E_1 = rnorm(4000, 0, 1), prior_V_1 = rnorm(4000, 0, 1))
+nonBetaFrame <- tryCatch(quietly(savage.dickey(derived, E_1 - V_1, plot = FALSE)),
+                         error = function(e) NA)
+check("non-b column names are allowed for a data frame", is.numeric(nonBetaFrame) && !is.na(nonBetaFrame))
+
+# 14. a data frame without a matching prior_ column is an error
+noPrior <- derived[c("E_1", "V_1", "prior_V_1")]
+missingPrior <- tryCatch({ quietly(savage.dickey(noPrior, E_1 - V_1, plot = FALSE)); FALSE },
+                         error = function(e) grepl("sampled priors", conditionMessage(e)))
+check("a data frame missing a prior column gives an error", missingPrior)
+
+# 15. non-finite draws are dropped with a warning rather than erroring in logspline
+infected <- derived
+infected$E_1[1:5] <- Inf
+# quietly() suppresses warnings, so capture this one directly as test 6 does
+warnedInf <- tryCatch({ capture.output(savage.dickey(infected, E_1 - V_1, plot = FALSE)); FALSE },
+                      warning = function(w) grepl("non-finite", conditionMessage(w)))
+infBF <- quietly(savage.dickey(infected, E_1 - V_1, plot = FALSE))
+check("non-finite draws warn and are dropped", warnedInf && is.numeric(infBF) && !is.na(infBF))
+
+# 16. a global object does not shadow a data frame column either
+E_1 <- rnorm(4000, 99, 1)
+shadowedFrame <- quietly(savage.dickey(derived, E_1 - V_1, plot = FALSE))
+check("global objects don't leak into the data frame route",
+      isTRUE(relDiff(shadowedFrame, nonBetaFrame) < 1e-6))
+rm(E_1)
+
+# 17. neither a fit nor a data frame is rejected clearly
+notDraws <- tryCatch({ savage.dickey(1:10, b_x, plot = FALSE); FALSE },
+                     error = function(e) grepl("brmsfit or a data frame", conditionMessage(e)))
+check("a non-fit non-frame object is rejected", notDraws)
